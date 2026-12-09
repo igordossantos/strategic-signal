@@ -33,6 +33,7 @@ import {
 import { formatDate, uniqueSorted } from "../lib/signals";
 import { downloadText } from "../lib/workspace";
 import { importCollectionResult } from "../lib/collectionImport";
+import { gatherNews, type CollectionRunResult, type LocalServiceState } from "../lib/localApi";
 import {
   fetchCollectionRuns,
   fetchWorkflowJobs,
@@ -41,14 +42,19 @@ import {
 } from "../lib/githubRuns";
 import type { ArchiveBundle, Signal, Source } from "../types";
 import { SourceEditorModal } from "./SourceEditorModal";
+import { ManualStoryForm } from "./ManualStoryForm";
+import { NewsWorkflowSteps } from "./NewsWorkflowSteps";
 import { Badge, Button } from "./ui";
 
 interface CollectionViewProps {
   archive: ArchiveBundle | null;
   sources: Source[];
   centralizedSignals: Signal[];
+  existingSignals: Signal[];
+  latestCollectionIds: string[];
+  localService: LocalServiceState;
   onSourcesChange: (sources: Source[]) => void;
-  onImportSignals: (signals: Signal[]) => void;
+  onImportSignals: (signals: Signal[], reviewIds?: string[]) => void;
   onNotify: (message: string, tone?: "success" | "error") => void;
 }
 
@@ -164,6 +170,9 @@ export function CollectionView({
   archive,
   sources,
   centralizedSignals,
+  existingSignals,
+  latestCollectionIds,
+  localService,
   onSourcesChange,
   onImportSignals,
   onNotify,
@@ -189,7 +198,11 @@ export function CollectionView({
   >(undefined);
   const [remoteRuns, setRemoteRuns] = useState<WorkflowRun[]>([]);
   const [activeJobs, setActiveJobs] = useState<WorkflowJob[]>([]);
-  const [runsLoading, setRunsLoading] = useState(true);
+  const [runsLoading, setRunsLoading] = useState(false);
+  const [showRemoteRuns, setShowRemoteRuns] = useState(false);
+  const [gathering, setGathering] = useState(false);
+  const [localRun, setLocalRun] = useState<CollectionRunResult | null>(null);
+  const [newlySaved, setNewlySaved] = useState(0);
   const [runsError, setRunsError] = useState("");
   const [runsCheckedAt, setRunsCheckedAt] = useState<string | null>(null);
   const [rateLimitRemaining, setRateLimitRemaining] = useState<number | null>(
@@ -246,6 +259,7 @@ export function CollectionView({
   );
 
   useEffect(() => {
+    if (!showRemoteRuns) return;
     // External workflow state is synchronized on mount and at a bounded interval.
     // oxlint-disable-next-line react/set-state-in-effect
     void refreshRuns();
@@ -253,7 +267,7 @@ export function CollectionView({
       void refreshRuns();
     }, 90_000);
     return () => window.clearInterval(timer);
-  }, [refreshRuns]);
+  }, [refreshRuns, showRemoteRuns]);
 
   const selectedIds = useMemo(
     () =>
@@ -261,8 +275,7 @@ export function CollectionView({
       new Set(
         collectionSources
           .filter(
-            (source) =>
-              source.enabled && collectionMode(source) === "automatic",
+            (source) => source.enabled,
           )
           .map((source) => source.id),
       ),
@@ -380,32 +393,26 @@ export function CollectionView({
     }
   }
 
-  function prepareRun(event: FormEvent): void {
-    event.preventDefault();
+  function buildRequest(): CollectionRequest {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) {
-      setFormError("Choose a valid start and end date.");
-      return;
+      throw new Error("Choose a valid start and end date.");
     }
     if (from > to) {
-      setFormError("The start date must be on or before the end date.");
-      return;
+      throw new Error("The start date must be on or before the end date.");
     }
     if (!selectedIds.size) {
-      setFormError("Select at least one source or person.");
-      return;
+      throw new Error("Select at least one source or person.");
     }
-    const request: CollectionRequest = {
+    if (topicMode === "topics" && !topics.split(",").some((item) => item.trim())) {
+      throw new Error("Enter at least one topic, or choose Everything.");
+    }
+    return {
       id: `collection-${Date.now().toString(36)}`,
       createdAt: new Date().toISOString(),
       from,
       to,
       sourceIds: [...selectedIds],
-      sourceOverrides: selectedSources.filter(
-        (source) =>
-          !archive?.sources.some(
-            (archivedSource) => archivedSource.id === source.id,
-          ),
-      ),
+      sourceOverrides: selectedSources,
       topics:
         topicMode === "everything"
           ? []
@@ -417,8 +424,15 @@ export function CollectionView({
       archiveCandidates: archiveCandidates.length,
       status: "prepared",
     };
-    const nextHistory = [request, ...history].slice(0, 20);
+  }
+
+  function prepareRun(): void {
     try {
+      const request = buildRequest();
+      if (commandFor(request).length > 25_000) {
+        throw new Error("This request exceeds the GitHub command size limit. Choose fewer sources or use Gather news locally.");
+      }
+      const nextHistory = [request, ...history].slice(0, 20);
       localStorage.setItem(HISTORY_KEY, JSON.stringify(nextHistory));
       setHistory(nextHistory);
       setPrepared(request);
@@ -427,7 +441,38 @@ export function CollectionView({
     } catch (error) {
       const message =
         error instanceof Error ? error.message : "Browser storage failed.";
+      setFormError(message);
       onNotify(`Collection run could not be saved. ${message}`, "error");
+    }
+  }
+
+  async function gatherRun(event: FormEvent): Promise<void> {
+    event.preventDefault();
+    setFormError("");
+    if (localService.status !== "ready") {
+      setFormError(localService.status === "unavailable" ? localService.reason : "The local runtime is still connecting.");
+      return;
+    }
+    try {
+      const request = buildRequest();
+      setGathering(true);
+      const run = await gatherNews(localService, request);
+      const imported = importCollectionResult(JSON.stringify(run), sources, existingSignals, {
+        includePreviouslySeen: true,
+      });
+      onImportSignals(imported.signals, imported.reviewIds);
+      setLocalRun(run);
+      setNewlySaved(imported.importedCount);
+      onNotify(
+        `${imported.reviewIds.length} stories ready to review. ${run.summary.failedSources} failed and ${run.summary.queuedSources} manual sources. Duplicate observations were merged, not hidden.`,
+        run.summary.failedSources ? "error" : "success",
+      );
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "News collection failed.";
+      setFormError(message);
+      onNotify(message, "error");
+    } finally {
+      setGathering(false);
     }
   }
 
@@ -443,7 +488,16 @@ export function CollectionView({
       ...(request.sourceOverrides.length
         ? [
             `-f source_overrides=${powerShellQuote(
-              JSON.stringify(request.sourceOverrides),
+              JSON.stringify(request.sourceOverrides.map((source) => ({
+                id: source.id,
+                name: source.name,
+                url: source.url,
+                kind: source.kind,
+                collectionMode: collectionMode(source),
+                enabled: source.enabled,
+                platforms: source.platforms,
+                tags: source.tags,
+              }))),
             )}`,
           ]
         : []),
@@ -543,9 +597,9 @@ export function CollectionView({
       const result = importCollectionResult(
         await file.text(),
         sources,
-        [...(archive?.signals ?? []), ...centralizedSignals],
+        existingSignals,
       );
-      onImportSignals(result.signals);
+      onImportSignals(result.signals, result.reviewIds);
       onNotify(
         `Centralized ${result.importedCount} new items from ${result.runId}. ${result.skippedCount} existing or invalid items and ${result.duplicateCount} reported duplicates were not imported.`,
         "success",
@@ -565,24 +619,26 @@ export function CollectionView({
       <section className="page-heading collection-heading">
         <div>
           <p className="eyebrow">Collection studio</p>
-          <h1>Collect only what the archive does not already know.</h1>
+          <h1>Your sources. One click. All available news.</h1>
           <p>
-            Choose who and what Igor wants to review, set an exact date window,
-            reuse prior research first, and send only the remaining public-feed
-            work to a controlled GitHub Actions run.
+            Gather published feeds directly into your private workspace, select
+            the stories you want, and generate an AI summary. Manual sources and
+            feed-retention limits stay visible.
           </p>
         </div>
-        <a
-          className="button button-secondary button-normal"
-          href={actionsUrl}
-          target="_blank"
-          rel="noreferrer noopener"
-        >
-          <Play size={17} aria-hidden="true" />
-          Open collection workflow
-          <ExternalLink size={15} aria-hidden="true" />
-        </a>
+        <div className="news-workflow-actions">
+          <Button type="submit" form="collection-form" variant="primary" disabled={gathering || localService.status === "checking"}>
+            <RefreshCw size={17} className={gathering ? "status-refreshing" : ""} aria-hidden="true" />
+            {gathering ? "Gathering news..." : "Gather news"}
+          </Button>
+          <a className="button button-secondary button-normal" href="#digest">Select stories ({latestCollectionIds.length})</a>
+        </div>
       </section>
+      <NewsWorkflowSteps step={1} />
+      {localService.status === "unavailable" ? (
+        <div className="form-error" role="alert">{localService.reason} Start with <code>npm run dev</code> and open the local URL. Optional GitHub workflows remain below.</div>
+      ) : null}
+      {formError ? <p className="form-error" role="alert">{formError}</p> : null}
 
       <section className="metric-strip" aria-label="Reusable archive summary">
         <div className="metric-card">
@@ -603,11 +659,47 @@ export function CollectionView({
         <div className="metric-card">
           <span>Centralized items</span>
           <strong>{centralizedSignals.length}</strong>
-          <small>Imported from completed runs</small>
+          <small>Saved directly from collection and notes</small>
         </div>
       </section>
 
-      <section
+      {gathering ? (
+        <section className="local-run-panel" role="status">
+          <RefreshCw className="status-refreshing" size={22} aria-hidden="true" />
+          <h2>Gathering your selected sources</h2>
+          <p>Fetching public feeds and checking blog pages for publisher-advertised feeds. LinkedIn is not accessed. This can take a few minutes.</p>
+        </section>
+      ) : null}
+      {localRun ? (
+        <section className="local-run-panel" aria-labelledby="local-run-title" aria-live="polite">
+          <div className="news-workflow-actions">
+            <h2 id="local-run-title">{localRun.summary.failedSources || localRun.summary.queuedSources ? "Collection finished with coverage gaps" : "Collection complete"}</h2>
+            <a className="button button-primary button-normal" href="#digest">Select stories ({latestCollectionIds.length})</a>
+          </div>
+          <p>{latestCollectionIds.length} distinct stories ready to review; {newlySaved} newly saved. Previously seen stories remain available instead of disappearing behind duplicate detection.</p>
+          <p>{localRun.coverageNote}</p>
+          <ul className="collection-coverage-list">
+            {localRun.sources.map((result) => (
+              <li key={result.sourceId}>
+                <div>
+                  <strong>{sources.find((source) => source.id === result.sourceId)?.name ?? result.sourceId}</strong>
+                  <Badge tone={result.status === "failed" ? "danger" : result.status === "queued" ? "neutral" : "success"}>
+                    {result.status === "completed" ? `${result.items} feed entries` : result.status === "queued" ? "Manual coverage" : "Failed"}
+                  </Badge>
+                </div>
+                {result.error ? <p className="coverage-error">{result.error}</p> : null}
+                {localRun.queues.filter((queue) => queue.sourceId === result.sourceId).map((queue) => <p key={queue.sourceId}>{queue.reason}</p>)}
+                {localRun.issues.filter((issue) => issue.sourceId === result.sourceId && issue.severity !== "error").map((issue, index) => <p key={`${issue.sourceId}-${index}`}>{issue.message}</p>)}
+              </li>
+            ))}
+          </ul>
+          {!latestCollectionIds.length ? <p>No usable stories were returned for this window. Adjust the dates, check failed sources, or add permitted notes below.</p> : null}
+        </section>
+      ) : null}
+
+      <details className="optional-workflows" onToggle={(event) => setShowRemoteRuns(event.currentTarget.open)}>
+        <summary>Optional GitHub Actions collection and artifact import</summary>
+        <section
         className="run-status-panel"
         aria-labelledby="run-status-title"
         aria-live="polite"
@@ -763,6 +855,7 @@ export function CollectionView({
           </div>
         ) : null}
       </section>
+      </details>
 
       <div className="info-banner collection-archive-banner">
         <Archive size={20} aria-hidden="true" />
@@ -777,7 +870,7 @@ export function CollectionView({
         </div>
       </div>
 
-      <form className="collection-layout" onSubmit={prepareRun}>
+      <form id="collection-form" className="collection-layout" onSubmit={(event) => void gatherRun(event)}>
         <div className="collection-main">
           <section className="collection-panel" aria-labelledby="date-window-title">
             <div className="collection-panel-heading">
@@ -850,8 +943,8 @@ export function CollectionView({
                 <span>
                   <strong>Everything</strong>
                   <small>
-                    Collect every item from the selected people and sources.
-                    Their technology coverage provides the context.
+                    Collect every available feed entry in this window, without
+                    topic filtering. LinkedIn and unsupported sources stay manual.
                   </small>
                 </span>
               </label>
@@ -886,9 +979,9 @@ export function CollectionView({
               <div className="everything-mode-note">
                 <Check size={17} aria-hidden="true" />
                 <p>
-                  No content keyword filter will be sent. If a person is tagged
-                  for a specific technology, everything captured from that
-                  person retains that source context.
+                  No content keyword filter will be sent. Source technology
+                  tags provide context, not a filter. Feed retention can limit
+                  historical coverage.
                 </p>
               </div>
             )}
@@ -936,7 +1029,7 @@ export function CollectionView({
                 >
                   <option value="">All modes</option>
                   <option value="automatic">Automatic feeds</option>
-                  <option value="browser-assisted">Browser-assisted</option>
+                  <option value="browser-assisted">LinkedIn / permitted notes</option>
                   <option value="reference">Reference / manual</option>
                 </select>
               </label>
@@ -1022,8 +1115,8 @@ export function CollectionView({
                       {sourceMode === "automatic"
                         ? "Automatic"
                         : sourceMode === "browser-assisted"
-                          ? "Browser-assisted"
-                          : "Reference"}
+                          ? "Permitted notes"
+                          : "Feed discovery / manual"}
                     </Badge>
                     <div className="collection-source-actions">
                       <Button
@@ -1068,7 +1161,7 @@ export function CollectionView({
                 <dd>{sourceCounts.automatic}</dd>
               </div>
               <div>
-                <dt>Browser-assisted people</dt>
+                <dt>LinkedIn / manual notes</dt>
                 <dd>{sourceCounts.browser}</dd>
               </div>
               <div>
@@ -1108,13 +1201,16 @@ export function CollectionView({
               <Archive size={16} aria-hidden="true" />
               Reuse {archiveCandidates.length} archive candidates
             </Button>
-            {formError ? (
-              <p className="form-error">{formError}</p>
-            ) : null}
-            <Button type="submit" variant="primary" className="prepare-run-button">
-              <Filter size={17} aria-hidden="true" />
-              Prepare collection run
+            <Button type="submit" variant="primary" className="prepare-run-button" disabled={gathering || localService.status === "checking"}>
+              <RefreshCw size={17} className={gathering ? "status-refreshing" : ""} aria-hidden="true" />
+              {gathering ? "Gathering news..." : "Gather news"}
             </Button>
+            <details className="optional-workflows">
+              <summary>Advanced: prepare a GitHub workflow instead</summary>
+              <Button type="button" variant="secondary" size="small" onClick={prepareRun}>
+                <Filter size={15} aria-hidden="true" />Prepare collection run
+              </Button>
+            </details>
           </div>
 
           <div className="collection-mode-guide">
@@ -1122,26 +1218,32 @@ export function CollectionView({
               <Rss size={17} aria-hidden="true" />
               <p>
                 <strong>Automatic</strong>
-                RSS and Atom feeds run in GitHub Actions.
+                RSS and Atom feeds load directly through the local app.
               </p>
             </div>
             <div>
               <MousePointerClick size={17} aria-hidden="true" />
               <p>
-                <strong>Browser-assisted</strong>
-                LinkedIn stays in your signed-in browser.
+                <strong>LinkedIn notes</strong>
+                Your own notes or permitted content only. No automated access.
               </p>
             </div>
             <div>
               <Globe2 size={17} aria-hidden="true" />
               <p>
                 <strong>Reference</strong>
-                Retained for review until a dedicated collector exists.
+                Blog feeds are discovered when advertised; other sources stay manual.
               </p>
             </div>
           </div>
         </aside>
       </form>
+      <ManualStoryForm
+        sources={collectionSources}
+        signals={existingSignals}
+        onAdd={(signals, reviewIds) => onImportSignals(signals, [...latestCollectionIds, ...reviewIds])}
+        onNotify={onNotify}
+      />
 
       {prepared ? (
         <section className="prepared-run" aria-labelledby="prepared-run-title">
@@ -1156,7 +1258,7 @@ export function CollectionView({
               </h2>
               <p>
                 GitHub Actions will fetch automatic feeds and return one JSON
-                artifact. Browser-assisted and reference sources are preserved
+                artifact. LinkedIn and unsupported sources are preserved
                 as an explicit queue in the same result.
               </p>
             </div>
@@ -1222,9 +1324,10 @@ export function CollectionView({
         <div>
           <strong>Coverage remains explicit</strong>
           <p>
-            A date-window run can fully enumerate supported feeds. LinkedIn and
-            reference sources are never reported as complete unless their
-            capture step actually ran and recorded its limits.
+            A date-window run covers entries still published in supported feeds,
+            not guaranteed complete source histories. LinkedIn notes are manual
+            and do not imply complete profile coverage. Automated LinkedIn
+            collection requires appropriate approved API access.
           </p>
         </div>
       </div>

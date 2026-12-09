@@ -148,18 +148,19 @@ export function SourcesView({
         <div className="metric-card">
           <span>Manual capture</span>
           <strong>{manualCount}</strong>
-          <small>Signed-in browser required</small>
+          <small>Your own notes or permitted content</small>
         </div>
       </section>
 
       <div className="info-banner">
         <CircleAlert size={19} aria-hidden="true" />
         <div>
-          <strong>LinkedIn stays user-triggered</strong>
+          <strong>LinkedIn is not scraped</strong>
           <p>
-            GitHub Pages cannot read authenticated LinkedIn content. LinkedIn
-            entries are captured from your signed-in browser, including visible
-            links in comments marked as written by the post author.
+            Add your own attributed notes or content you have permission to
+            reuse in Collect. No automated browser, login cookies, or profile
+            scraping is used. Automatic post access requires suitable approved
+            LinkedIn API permissions.
           </p>
         </div>
       </div>

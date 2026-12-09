@@ -13,6 +13,7 @@ const workspace: Workspace = {
     "policies-in-fabric": ["customer-priority"],
   },
   collectedSignals: [],
+  latestCollectionIds: [],
   digestSelectionIds: [],
   digests: [],
 };
@@ -50,6 +51,7 @@ describe("workspace persistence", () => {
       pinnedSignalIds: [],
       itemTags: {},
       collectedSignals: [],
+      latestCollectionIds: [],
       digestSelectionIds: [],
       digests: [],
     });
@@ -88,6 +90,7 @@ describe("workspace persistence", () => {
     expect(migrated.itemTags).toEqual({});
     expect(migrated.deletedSourceIds).toEqual([]);
     expect(migrated.collectedSignals).toEqual([]);
+    expect(migrated.latestCollectionIds).toEqual([]);
     expect(migrated.digestSelectionIds).toEqual([]);
     expect(migrated.digests).toEqual([]);
     expect(migrated.guidance.every((item) => item.lensHashtag)).toBe(true);
@@ -102,5 +105,18 @@ describe("workspace persistence", () => {
 
     expect(loaded.warning).toMatch(/could not be loaded/i);
     expect(loaded.workspace).toBe(workspace);
+  });
+
+  it("persists the latest collection and selected stories across reloads", () => {
+    const latest = { ...workspace, latestCollectionIds: ["story-1", "story-2"], digestSelectionIds: ["story-2"] };
+    saveWorkspace(latest);
+    expect(loadWorkspace(workspace).workspace.latestCollectionIds).toEqual(["story-1", "story-2"]);
+    expect(loadWorkspace(workspace).workspace.digestSelectionIds).toEqual(["story-2"]);
+    expect(parseWorkspace(JSON.stringify(latest)).latestCollectionIds).toEqual(latest.latestCollectionIds);
+  });
+
+  it("rejects invalid latest collections and malformed saved digests", () => {
+    expect(() => parseWorkspace(JSON.stringify({ ...workspace, latestCollectionIds: [5] }))).toThrow(/latest collection/i);
+    expect(() => parseWorkspace(JSON.stringify({ ...workspace, digests: [{ schemaVersion: 1, title: "Incomplete" }] }))).toThrow(/not a Strategic Signal digest/i);
   });
 });

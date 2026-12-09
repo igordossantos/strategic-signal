@@ -1,5 +1,6 @@
 import {
   Download,
+  KeyRound,
   Menu,
   Moon,
   Sun,
@@ -20,6 +21,7 @@ import { CollectionView } from "./components/CollectionView";
 import { DigestView } from "./components/DigestView";
 import { GuidanceView } from "./components/GuidanceView";
 import { IgorMark } from "./components/IgorMark";
+import { ModelConnectionModal } from "./components/ModelConnectionModal";
 import { SourcesView } from "./components/SourcesView";
 import { Button } from "./components/ui";
 import { seedGuidance, seedSignals, seedSources } from "./data/seed";
@@ -31,6 +33,7 @@ import {
   uniqueSorted,
 } from "./lib/signals";
 import { loadArchive } from "./lib/archive";
+import { discoverLocalService, type LocalServiceState } from "./lib/localApi";
 import {
   downloadText,
   loadWorkspace,
@@ -56,6 +59,7 @@ const starterWorkspace: Workspace = {
   pinnedSignalIds: [],
   itemTags: {},
   collectedSignals: [],
+  latestCollectionIds: [],
   digestSelectionIds: [],
   digests: [],
 };
@@ -96,6 +100,8 @@ function App() {
       : "light",
   );
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [localService, setLocalService] = useState<LocalServiceState>({ status: "checking" });
+  const [modelConnectionOpen, setModelConnectionOpen] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
   const importInput = useRef<HTMLInputElement>(null);
   const noticeId = useRef(0);
@@ -136,6 +142,23 @@ function App() {
     if (!initial.warning) return;
     notify(initial.warning, "error");
   }, [initial.warning, notify]);
+
+  useEffect(() => {
+    let active = true;
+    void discoverLocalService()
+      .then((service) => {
+        if (active) setLocalService(service);
+      })
+      .catch((error: unknown) => {
+        if (active) {
+          setLocalService({
+            status: "unavailable",
+            reason: error instanceof Error ? error.message : "The local runtime could not be reached.",
+          });
+        }
+      });
+    return () => { active = false; };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -277,13 +300,20 @@ function App() {
     });
   }
 
-  function importCollectedSignals(signals: Signal[]): void {
+  function importCollectedSignals(signals: Signal[], reviewIds?: string[]): void {
     setWorkspace((current) => {
       const byId = new Map(
         current.collectedSignals.map((signal) => [signal.id, signal]),
       );
       for (const signal of signals) byId.set(signal.id, signal);
-      return { ...current, collectedSignals: [...byId.values()] };
+      return {
+        ...current,
+        collectedSignals: [...byId.values()],
+        ...(reviewIds !== undefined ? {
+          latestCollectionIds: [...new Set(reviewIds)],
+          digestSelectionIds: [],
+        } : {}),
+      };
     });
   }
 
@@ -367,6 +397,16 @@ function App() {
           </nav>
 
           <div className="header-actions">
+            <Button
+              type="button"
+              variant="quiet"
+              size="icon"
+              aria-label="Model connection"
+              title="Model connection"
+              onClick={() => setModelConnectionOpen(true)}
+            >
+              <KeyRound size={18} aria-hidden="true" />
+            </Button>
             <input
               ref={importInput}
               className="sr-only"
@@ -455,6 +495,9 @@ function App() {
           archive={archive}
           sources={workspace.sources}
           centralizedSignals={workspace.collectedSignals}
+          existingSignals={availableSignals}
+          latestCollectionIds={workspace.latestCollectionIds}
+          localService={localService}
           onSourcesChange={updateSources}
           onImportSignals={importCollectedSignals}
           onNotify={notify}
@@ -467,6 +510,9 @@ function App() {
           selectionIds={workspace.digestSelectionIds}
           discussionIds={workspace.pinnedSignalIds}
           digests={workspace.digests}
+          latestCollectionIds={workspace.latestCollectionIds}
+          localService={localService}
+          onConfigureModel={() => setModelConnectionOpen(true)}
           onSelectionChange={(digestSelectionIds) =>
             setWorkspace((current) => ({
               ...current,
@@ -487,6 +533,13 @@ function App() {
         />
       ) : null}
       {view === "about" ? <AboutView /> : null}
+      {modelConnectionOpen ? (
+        <ModelConnectionModal
+          service={localService}
+          onChange={setLocalService}
+          onClose={() => setModelConnectionOpen(false)}
+        />
+      ) : null}
 
       <footer className="app-footer">
         <div className="page-shell">

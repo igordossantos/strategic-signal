@@ -3600,6 +3600,216 @@ p {
   }
 }
 
+.news-workflow-steps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin: 0 0 28px;
+  padding: 0;
+  list-style: none;
+}
+
+.news-workflow-steps li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--cp-border);
+  border-radius: 0.625rem;
+  background: var(--cp-surface);
+  color: var(--cp-text-muted);
+}
+
+.news-workflow-steps li[aria-current="step"] {
+  border-color: var(--cp-accent);
+  background: var(--cp-accent-soft);
+  color: var(--cp-accent);
+}
+
+.news-workflow-steps li > span {
+  font-family: Consolas, "Courier New", Courier, monospace;
+  font-size: 0.84rem;
+}
+
+.news-workflow-actions,
+.connection-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.news-workflow-actions h2 {
+  flex: 1 1 280px;
+  margin-bottom: 0;
+}
+
+.news-workflow-actions .button-primary,
+.connection-fields .button-primary,
+.ai-digest-actions .button-primary,
+.prepare-run-button {
+  border-color: var(--cp-accent);
+  background: var(--cp-accent);
+  color: var(--cp-accent-fg);
+}
+
+.news-workflow-actions .button-primary:not(:disabled):hover,
+.connection-fields .button-primary:not(:disabled):hover,
+.ai-digest-actions .button-primary:not(:disabled):hover,
+.prepare-run-button:not(:disabled):hover {
+  border-color: var(--cp-accent-hover);
+  background: var(--cp-accent-hover);
+}
+
+.local-run-panel,
+.manual-story-panel {
+  min-width: 0;
+  margin-block: 24px;
+  padding: 24px;
+  border: 1px solid var(--cp-border);
+  border-radius: 16px;
+  background: var(--cp-surface);
+}
+
+.local-run-panel > p,
+.manual-story-panel > p,
+.collection-coverage-list p,
+.connection-hint {
+  color: var(--cp-text-muted);
+  font-size: 0.88rem;
+}
+
+.local-run-panel .news-workflow-actions {
+  margin-bottom: 16px;
+}
+
+.collection-coverage-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin: 20px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.collection-coverage-list > li {
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--cp-border);
+  border-radius: 0.625rem;
+}
+
+.collection-coverage-list > li > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.collection-coverage-list p {
+  margin: 8px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.collection-coverage-list .coverage-error {
+  color: var(--cp-danger);
+}
+
+.optional-workflows {
+  min-width: 0;
+  margin-block: 20px;
+}
+
+.optional-workflows > summary {
+  padding-block: 12px;
+  color: var(--cp-text-muted);
+  cursor: pointer;
+  font-size: 0.88rem;
+  font-weight: 650;
+}
+
+.optional-workflows[open] > summary {
+  margin-bottom: 12px;
+}
+
+.source-summary-preview .local-digest {
+  margin-block: 0;
+}
+
+.permission-confirmation {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin-block: 20px;
+  color: var(--cp-text-muted);
+  font-size: 0.88rem;
+}
+
+.permission-confirmation input {
+  flex-shrink: 0;
+  margin-top: 4px;
+  accent-color: var(--cp-accent);
+}
+
+.connection-fields {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.connection-fields .connection-actions {
+  margin-block: 20px;
+}
+
+.connection-privacy-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 20px;
+  padding: 16px;
+  border: 1px solid var(--cp-border);
+  border-radius: 0.625rem;
+  background: var(--cp-accent-soft);
+}
+
+.connection-privacy-note svg {
+  flex-shrink: 0;
+  color: var(--cp-accent);
+}
+
+.connection-privacy-note p {
+  margin: 0;
+  color: var(--cp-text-muted);
+  font-size: 0.84rem;
+}
+
+.connection-message {
+  margin: 16px 0 0;
+  color: var(--cp-success);
+  font-size: 0.88rem;
+}
+
+.digest-citations {
+  margin-block: 12px;
+  padding-left: 20px;
+  overflow-wrap: anywhere;
+  font-size: 0.82rem;
+}
+
+@media (max-width: 680px) {
+  .news-workflow-steps,
+  .collection-coverage-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .local-run-panel,
+  .manual-story-panel {
+    padding: 16px;
+  }
+}
+
 @media (max-width: 1180px) {
   .filter-grid {
     grid-template-columns: repeat(3, 1fr);

@@ -3,6 +3,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isLinkedInUrl, readPublishedFeed } from "./public-feeds.mjs";
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const root = resolve(scriptDir, "..");
@@ -48,6 +49,9 @@ function parseDate(value, label) {
   const date = new Date(`${value}T00:00:00.000Z`);
   if (Number.isNaN(date.getTime())) {
     throw new Error(`${label} is not a valid date.`);
+  }
+  if (date.toISOString().slice(0, 10) !== value) {
+    throw new Error(`${label} is not a valid calendar date.`);
   }
   return date;
 }
@@ -262,16 +266,20 @@ const queues = [];
 const sourceResults = [];
 
 for (const source of selectedSources) {
-  if (source.collectionMode !== "automatic" || source.kind !== "rss") {
+  if (
+    source.kind === "linkedin" ||
+    isLinkedInUrl(source.url) ||
+    !["rss", "blog"].includes(source.kind)
+  ) {
     queues.push({
       sourceId: source.id,
       sourceName: source.name,
       url: source.url,
       mode: source.collectionMode,
       reason:
-        source.collectionMode === "browser-assisted"
-          ? "Open the source in the signed-in browser and use the LinkedIn capture helper."
-          : "This source is retained for reference and needs a dedicated collector or manual review.",
+        source.kind === "linkedin" || isLinkedInUrl(source.url)
+          ? "No automated LinkedIn access. Add your own attributed notes, content you have permission to reuse, or use an approved API."
+          : "This source has no supported public feed collector. Add a publisher feed URL or review it manually.",
     });
     sourceResults.push({
       sourceId: source.id,
@@ -282,21 +290,25 @@ for (const source of selectedSources) {
   }
 
   try {
-    const response = await fetch(source.url, {
-      headers: {
-        "user-agent":
-          "StrategicSignal/1.2 (+https://github.com/igordossantos/strategic-signal)",
-        accept:
-          "application/rss+xml, application/atom+xml, application/xml, text/xml",
-      },
-      signal: AbortSignal.timeout(30_000),
-    });
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status} ${response.statusText}`);
+    const feed = await readPublishedFeed(source);
+    if (feed.queueReason) {
+      queues.push({
+        sourceId: source.id,
+        sourceName: source.name,
+        url: source.url,
+        mode: "reference",
+        reason: feed.queueReason,
+      });
+      sourceResults.push({ sourceId: source.id, status: "queued", items: 0 });
+      continue;
     }
-    const parsed = parser.parse(await response.text());
+    const parsed = parser.parse(feed.xml);
+    if (!parsed.rss?.channel && !parsed.feed) {
+      throw new Error("Source did not contain a supported RSS or Atom document.");
+    }
     const entries = parsed.rss?.channel?.item ?? parsed.feed?.entry ?? [];
     let sourceItemCount = 0;
+    const availableDates = [];
 
     for (const entry of list(entries)) {
       const rawDate = dateValue(entry);
@@ -309,6 +321,7 @@ for (const source of selectedSources) {
         });
         continue;
       }
+      availableDates.push(published.toISOString().slice(0, 10));
       if (published < fromDate || published > toEnd) continue;
 
       const title = stripMarkup(entry.title);
@@ -318,6 +331,14 @@ for (const source of selectedSources) {
           entry.content ??
           entry["content:encoded"],
       );
+      if (!title) {
+        issues.push({
+          sourceId: source.id,
+          severity: "warning",
+          message: "Skipped a publisher entry without a title.",
+        });
+        continue;
+      }
       const searchText = normalize(`${title} ${summary}`);
       if (
         topics.length &&
@@ -325,7 +346,7 @@ for (const source of selectedSources) {
       ) {
         continue;
       }
-      const externalId = text(entry.guid);
+      const externalId = text(entry.guid ?? entry.id);
       const url = canonicalUrl(linkValue(entry.link) || externalId);
       const fingerprints = fingerprintKeys({
         externalId,
@@ -397,7 +418,17 @@ for (const source of selectedSources) {
       sourceId: source.id,
       status: "completed",
       items: sourceItemCount,
+      feedUrl: feed.url,
+      availableFrom: availableDates.sort()[0] ?? null,
+      availableTo: availableDates.at(-1) ?? null,
     });
+    if (availableDates.length && from < availableDates[0]) {
+      issues.push({
+        sourceId: source.id,
+        severity: "warning",
+        message: `This feed currently starts at ${availableDates[0]}. Older stories may no longer be available in the feed.`,
+      });
+    }
   } catch (error) {
     const message =
       error instanceof Error ? error.message : "Unknown collection failure.";
@@ -427,6 +458,8 @@ const output = {
   schemaVersion: 1,
   runId: executionRunId,
   createdAt: new Date().toISOString(),
+  coverageNote:
+    "Collection covers entries currently published in supported RSS/Atom feeds, not guaranteed complete website histories. LinkedIn and unsupported sources remain explicit manual queues.",
   request: {
     from,
     to,

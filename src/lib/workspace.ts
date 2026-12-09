@@ -1,4 +1,5 @@
 import type { Guidance, Source, Workspace } from "../types";
+import { importDigestDocument } from "./digestImport";
 
 const STORAGE_KEY = "strategic-signal-workspace-v1";
 
@@ -75,23 +76,6 @@ function isStoredSignal(value: unknown): boolean {
   );
 }
 
-function isDigestDocument(value: unknown): boolean {
-  if (!isRecord(value)) return false;
-  return (
-    value.schemaVersion === 1 &&
-    typeof value.id === "string" &&
-    typeof value.title === "string" &&
-    typeof value.generatedAt === "string" &&
-    typeof value.executiveSummary === "string" &&
-    Array.isArray(value.keyThemes) &&
-    Array.isArray(value.mustKnow) &&
-    Array.isArray(value.customerConnections) &&
-    Array.isArray(value.questions) &&
-    Array.isArray(value.readingOrder) &&
-    Array.isArray(value.caveats)
-  );
-}
-
 export function validateWorkspace(value: unknown): Workspace {
   if (!isRecord(value) || value.version !== 1) {
     throw new Error("The workspace file has an unsupported or missing version.");
@@ -127,10 +111,17 @@ export function validateWorkspace(value: unknown): Workspace {
   if (!isStringArray(digestSelectionIds)) {
     throw new Error("The workspace contains an invalid digest selection.");
   }
-  const digests = value.digests ?? [];
-  if (!Array.isArray(digests) || !digests.every(isDigestDocument)) {
+  const latestCollectionIds = value.latestCollectionIds ?? [];
+  if (!isStringArray(latestCollectionIds)) {
+    throw new Error("The workspace contains an invalid latest collection.");
+  }
+  const storedDigests = value.digests ?? [];
+  if (!Array.isArray(storedDigests)) {
     throw new Error("The workspace contains an invalid digest library.");
   }
+  const digests = storedDigests.map((digest) =>
+    importDigestDocument(JSON.stringify(digest)),
+  );
   const guidance = (value.guidance as Guidance[]).map((item) => ({
     ...item,
     lensHashtag:
@@ -145,6 +136,7 @@ export function validateWorkspace(value: unknown): Workspace {
     guidance,
     itemTags,
     collectedSignals,
+    latestCollectionIds,
     digestSelectionIds,
     digests,
   } as unknown as Workspace;

@@ -158,13 +158,13 @@ export function AboutView() {
         </div>
         <div>
           <p className="eyebrow">LinkedIn method</p>
-          <h2>The signed-in browser does the reading.</h2>
+          <h2>Your notes, not an automated scraper.</h2>
           <p>
-            Strategic Signal does not store LinkedIn credentials or claim that
-            a full profile history can be enumerated. A user-triggered capture
-            helper reads the visible post, identifies author-labelled comments,
-            and records links the author placed there. Incomplete comment
-            coverage remains explicit.
+            Strategic Signal does not access LinkedIn automatically, store login
+            cookies, or claim complete profile coverage. Add your own attributed
+            notes or content you have permission to reuse and send to your model.
+            Automated post collection would require suitable approved API access.
+            LinkedIn sources remain explicitly manual in every collection.
           </p>
         </div>
       </section>

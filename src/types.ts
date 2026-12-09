@@ -95,6 +95,7 @@ export interface Workspace {
   pinnedSignalIds: string[];
   itemTags: Record<string, string[]>;
   collectedSignals: Signal[];
+  latestCollectionIds: string[];
   digestSelectionIds: string[];
   digests: DigestDocument[];
 }

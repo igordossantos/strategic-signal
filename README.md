@@ -6,6 +6,68 @@ It is designed for Igor Dos Santos, Cloud and AI Solutions Engineer at Microsoft
 
 Public URL: <https://igordossantos.github.io/strategic-signal/>
 
+## One-click local workflow
+
+The local app now supports **Gather news -> Select stories -> Generate AI summary**
+without copying commands, downloading workflow artifacts, or manually importing
+results. The GitHub repository remains the code and deployment home; GitHub Pages
+remains a static reading experience, not a private collection/model backend.
+
+1. Start the app with `npm run dev` and open the printed loopback URL.
+2. Open **Collect**. Enabled sources and **Everything** are selected by default.
+   Adjust the inclusive date window if needed, then click **Gather news**.
+3. Read the per-source coverage report. RSS/Atom feeds are fetched automatically;
+   blog pages are checked for publisher-advertised feeds. Failed sources and
+   unsupported/manual sources are never labelled complete.
+4. Click **Select stories**. The latest collection includes both new and
+   previously seen stories, with duplicate observations merged rather than
+   hidden. Select up to 15 stories for an AI summary.
+5. Open **Model connection** in Digest or the key button in the header. Enter your
+   full OpenAI-compatible Chat Completions URL, model/deployment name, authentication
+   method, and API key. A URL ending in `/v1` is expanded to `/v1/chat/completions`.
+   Include any required deployment path and API-version query parameter.
+6. Click **Save connection**, optionally **Test connection**, then **Generate AI
+   summary**. The endpoint must support JSON-object response mode. Test calls and
+   generation may incur model-provider usage charges.
+7. Read the saved summary, including source citations, themes, caveats, and reading
+   order. Use **Download summary** for a Markdown copy.
+
+Keys are held only in the local server and short-lived model process memory. They
+are not written to disk, browser storage, workspace exports, or GitHub. Re-enter
+the key after restarting the server; **Disconnect** discards the configured key.
+Remote model endpoints require HTTPS, redirects are not followed, and keyless
+HTTP model connections are limited to loopback. The local API binds to
+`127.0.0.1` and requires same-origin requests and a per-process session token.
+
+Only the selected stories, their relevance context, the audience, and your
+instructions are sent to the configured model. Sources, collected stories,
+the latest review list, selections, and generated digests persist in the
+browser workspace. Those contents may be private: use a trusted model endpoint.
+
+**Moving from the published site:** browser storage is origin-specific. Export
+your workspace from the existing site and import it into the local app once to
+carry over custom sources, tags, and priority signals.
+
+### LinkedIn and coverage limits
+
+There is no LinkedIn scraping, browser extension, signed-in browser automation,
+or cookie collection. Under **Collect -> Add your own attributed notes**, add
+your own notes about a post or content you have permission to reuse and send to
+your model. Keep the original link and attribution. These entries are labelled
+commentary, not independently verified facts, and do not imply complete profile
+coverage.
+
+Automatic LinkedIn post access would require appropriate approved API permissions
+or a separately authorized arrangement; the current app does not have that
+access. This is a conservative product boundary, not a legal guarantee. See
+[LinkedIn User Agreement, section 8.2](https://www.linkedin.com/legal/user-agreement)
+and the [Posts API permissions](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/posts-api).
+
+Public feeds can also expire older entries. The app reports the available feed
+range and warns when the requested start predates it. It does not claim to
+retrieve complete website histories or read the full text behind every headline.
+Collection windows use inclusive UTC calendar dates.
+
 ## Current release
 
 Milestone 1 delivers:
@@ -44,7 +106,7 @@ Milestone 1 delivers:
 - Light and dark themes, keyboard search, reduced-motion support, print styling, and responsive layouts.
 - Automated test, build, audit, and GitHub Pages deployment.
 
-The briefing opens with a focused current set for speed and exposes the imported research through its catalog-scope filter. Scheduled collection, optional LLM enrichment, and the LinkedIn capture helper remain in the implementation plan.
+The briefing opens with a focused current set for speed and exposes imported research through its catalog-scope filter. The local runtime provides direct public-feed collection and UI-configured model synthesis. Scheduled collection and approved LinkedIn API integration are not implemented.
 
 The imported archive currently contains:
 
@@ -67,7 +129,7 @@ The imported archive currently contains:
 3. **Protected signals always surface.** Breaking changes, hard dates, security, licensing, pricing, and source conflicts cannot be optimized away.
 4. **Private inputs remain private by default.** Source edits and priority signals stay in the current browser until explicitly exported.
 5. **Personal organization stays portable.** Personal hashtags are saved in the versioned workspace and travel with workspace exports.
-5. **LinkedIn remains user-triggered.** The product does not store LinkedIn credentials or pretend a full profile history can be enumerated.
+6. **LinkedIn access is permission-aware.** The product does not scrape profiles, store LinkedIn credentials, or pretend a full profile history can be enumerated.
 
 ## Local development
 
@@ -81,7 +143,18 @@ npm install
 npm run dev
 ```
 
-Open the local URL printed by Vite.
+Open the local URL printed by the application.
+
+For a built local app without the development server:
+
+```powershell
+npm run build
+npm start
+```
+
+Open `http://127.0.0.1:4173/strategic-signal/`. Use `npm run dev -- --port 5180`
+or `npm start -- --port 4180` if the default port is already in use. `npm run
+preview` remains static-only and does not provide the local collection/model API.
 
 ## Validation
 
@@ -99,7 +172,9 @@ The production site is generated in `dist/`.
 
 ## Collection runs
 
-Open **Collect** in the application to:
+The local **Gather news** button runs the collector and centralizes the result
+automatically. The optional GitHub Actions section retains the existing manual
+workflow for remote runs. To use that alternative:
 
 1. Choose an inclusive start and end date.
 2. Choose **Everything** or **Specific topics**.
@@ -110,10 +185,10 @@ Open **Collect** in the application to:
 7. Prepare a collection request and copy the exact GitHub CLI command.
 8. Open the GitHub Actions workflow and download the resulting JSON artifact.
 
-The Execution status panel:
+The optional GitHub Execution status panel:
 
 - Reads the public GitHub Actions API without storing a token.
-- Refreshes automatically every 90 seconds.
+- Refreshes every 90 seconds while its section is open.
 - Shows run ids, attempts, timestamps, durations, conclusions, and active step progress.
 - Links directly to each GitHub run and its result artifact.
 - Clearly distinguishes a locally prepared request from a workflow that actually started.
@@ -134,13 +209,15 @@ Each observation is classified as:
 - `prior-run`
 - `same-run`
 
-Only new items are written to the importable `items` collection. Duplicates are
+Only new items are written to the artifact's `items` collection. Duplicates are
 retained separately with their reason and original item reference for auditing.
 GitHub Actions restores and saves the duplicate index between workflow runs.
+The local latest-collection picker also reuses duplicate observations: an item
+seen by a prior run but not yet in this workspace can still be saved and selected.
 
 ## Digest Builder
 
-The end-to-end reading workflow is:
+The preferred local flow is documented above. The optional GitHub-based flow is:
 
 1. Run collection and download its artifact.
 2. Use **Import result** in Collect to centralize the new items in the browser workspace.
@@ -172,7 +249,11 @@ Optional repository variable:
 
 - `AZURE_OPENAI_API_VERSION` — defaults to `2024-10-21`
 
-The application never stores an Azure credential. AI results remain workflow artifacts until Igor deliberately imports them into his local browser workspace.
+The GitHub workflow never sends an Azure credential to the browser. Its results
+remain workflow artifacts until deliberately imported. The local flow instead
+uses a memory-only connection configured in the UI and saves validated results
+directly to the browser library. No model credentials are included in workspace
+exports.
 
 Run the collector locally:
 
@@ -193,8 +274,8 @@ npm run import:legacy
 Collection modes:
 
 - **Automatic** — RSS and Atom feeds collected in the exact date window.
-- **Browser-assisted** — LinkedIn post and author-comment capture from Igor's signed-in browser.
-- **Reference** — retained for research and queued until a dedicated collector exists.
+- **LinkedIn / permitted notes** — manual attributed notes or content the user has permission to reuse; no automated LinkedIn access. The legacy stored mode identifier remains `browser-assisted` for workspace compatibility.
+- **Reference** — blog pages are checked for advertised feeds; unsupported sources remain an explicit manual queue.
 
 ## Repository layout
 
@@ -215,6 +296,12 @@ Collection modes:
 | `scripts/import-legacy.mjs` | Repeatable migration from both predecessor projects |
 | `scripts/collect.mjs` | Date-window RSS/Atom collector and assisted-source queue |
 | `scripts/build-digest.mjs` | Grounded Azure OpenAI digest request and response validation |
+| `scripts/serve.mjs` | Loopback-only local application server, with Vite in development |
+| `scripts/local-api.mjs` | Private collection/model API and memory-only model configuration |
+| `scripts/public-feeds.mjs` | Bounded public-feed fetching, advertised-feed discovery, and LinkedIn exclusion |
+| `src/lib/localApi.ts` | Typed local API client and direct collection/summary requests |
+| `src/components/ModelConnectionModal.tsx` | Model endpoint, authentication, key, and connection-test UI |
+| `src/components/ManualStoryForm.tsx` | Attributed notes and permission confirmation |
 | `src/lib/githubRuns.ts` | Public GitHub Actions run and job status client |
 | `public/data/archive.json` | Normalized reusable intelligence archive |
 | `config/collection-sources.json` | Source capabilities used by collection runs |
@@ -227,7 +314,7 @@ Collection modes:
 ## Privacy and safety
 
 - Do not commit confidential customer priority signals to this public repository.
-- Do not place API keys, GitHub tokens, LinkedIn cookies, or credentials in the application.
+- Do not place API keys, GitHub tokens, LinkedIn cookies, or credentials in source code, saved workspaces, or public configuration. Enter model keys only through the local connection UI.
 - Workspace exports may contain private priority signals. Treat exported JSON as customer-sensitive.
 - Verify current availability, licensing, pricing, and regional support before making decisions.
 - Strategic Signal is not a contractual roadmap or an official publication of Microsoft or any customer.

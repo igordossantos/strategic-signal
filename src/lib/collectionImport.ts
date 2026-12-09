@@ -7,6 +7,7 @@ interface CollectionImportResult {
   importedCount: number;
   skippedCount: number;
   duplicateCount: number;
+  reviewIds: string[];
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -16,6 +17,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function canonicalUrl(value: string): string {
   try {
     const url = new URL(value);
+    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) {
+      return "";
+    }
     for (const key of [...url.searchParams.keys()]) {
       if (/^(utm_|msclkid|fbclid|gclid|ocid|wt\.)/i.test(key)) {
         url.searchParams.delete(key);
@@ -24,7 +28,7 @@ function canonicalUrl(value: string): string {
     url.hash = "";
     return url.toString().replace(/\/$/, "");
   } catch {
-    return value;
+    return "";
   }
 }
 
@@ -36,6 +40,7 @@ export function importCollectionResult(
   text: string,
   sources: Source[],
   existingSignals: Signal[],
+  options: { includePreviouslySeen?: boolean } = {},
 ): CollectionImportResult {
   let parsed: unknown;
   try {
@@ -63,22 +68,28 @@ export function importCollectionResult(
       .map((link) => canonicalUrl(link.url)),
   );
   const signals: Signal[] = [];
+  const reviewIds = new Set<string>();
   let skippedCount = 0;
+  const items = options.includePreviouslySeen
+    ? [...parsed.items, ...(Array.isArray(parsed.duplicates) ? parsed.duplicates : [])]
+    : parsed.items;
 
-  for (const value of parsed.items) {
+  for (const value of items) {
     if (!isRecord(value)) {
       skippedCount += 1;
       continue;
     }
     if (
       value.duplicateStatus != null &&
-      value.duplicateStatus !== "new"
+      value.duplicateStatus !== "new" &&
+      !options.includePreviouslySeen
     ) {
       skippedCount += 1;
       continue;
     }
     const title = String(value.title ?? "").trim();
-    const rawSummary = String(value.summary ?? "").trim();
+    const rawSummary = String(value.summary ?? "").trim() ||
+      "The publisher supplied no summary. Read the original source before drawing conclusions.";
     const summary =
       rawSummary.length > 2_000
         ? `${rawSummary.slice(0, 1_997).trimEnd()}...`
@@ -86,11 +97,18 @@ export function importCollectionResult(
     const sourceId = String(value.sourceId ?? "").trim();
     const rawId = String(value.id ?? title).trim();
     const url = canonicalUrl(String(value.url ?? "").trim());
-    if (!title || !summary || !sourceId) {
+    if (!title || !sourceId || !url) {
       skippedCount += 1;
       continue;
     }
     const id = signalId(rawId);
+    const existing = [...existingSignals, ...signals].find(
+      (signal) =>
+        signal.id === id ||
+        normalize(signal.title) === normalize(title) ||
+        signal.links.some((link) => canonicalUrl(link.url) === url),
+    );
+    if (existing) reviewIds.add(existing.id);
     if (
       existingIds.has(id) ||
       existingTitles.has(normalize(title)) ||
@@ -135,6 +153,7 @@ export function importCollectionResult(
       protected: [],
       customerSafe: source?.tier === "official",
     });
+    reviewIds.add(id);
     existingIds.add(id);
     existingTitles.add(normalize(title));
     if (url) existingUrls.add(url);
@@ -150,5 +169,6 @@ export function importCollectionResult(
       : Number(
           isRecord(parsed.summary) ? parsed.summary.duplicates ?? 0 : 0,
         ),
+    reviewIds: [...reviewIds],
   };
 }

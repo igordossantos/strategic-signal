@@ -1,5 +1,315 @@
 # Strategic Signal - Checkpoint
 
+## Checkpoint 10 - One-click local workflow and reboot handoff
+
+Saved: 2026-10-26, Eastern time.
+Implementation and end-to-end validation: 2026-10-22.
+
+**Resume from this checkpoint.** The older checkpoints below are historical.
+In particular, their GitHub-only execution steps and planned LinkedIn browser
+capture helper do not describe the newly implemented preferred local workflow.
+
+### Immediate restart instructions
+
+The local application was reachable before shutdown at
+`http://127.0.0.1:4173/strategic-signal/#collect`; both its HTML and private API
+responded successfully. Rebooting stops this process. No automatic Windows
+startup service or scheduled task has been installed.
+
+After reboot, open PowerShell:
+
+```powershell
+Set-Location C:\projects\tech-news-digest\strategic-signal
+npm start
+```
+
+Then open:
+
+`http://127.0.0.1:4173/strategic-signal/#collect`
+
+An existing production build is already present in `dist/`, generated on
+2026-10-22. A reboot alone does not require reinstalling dependencies or
+rebuilding. If application code is changed before starting, use:
+
+```powershell
+Set-Location C:\projects\tech-news-digest\strategic-signal
+npm run build
+npm start
+```
+
+For development with Vite and the local API on the same port:
+
+```powershell
+Set-Location C:\projects\tech-news-digest\strategic-signal
+npm run dev
+```
+
+Development defaults to port `5173`, whereas `npm start` defaults to `4173`.
+Those are separate browser-storage origins. Prefer the production URL above
+to return to the same workspace. `npm run preview` is static-only and does
+not provide the private collection/model API.
+
+The last implementation validation used Node.js `24.16.0` and npm `11.13.0`.
+The project requires Node.js 24 and npm 11 or later.
+
+### Private workspace backup verified before reboot
+
+A separate, importable backup of the currently shared local browser workspace
+was saved to:
+
+`.local/workspace-before-reboot-2026-10-26.json`
+
+- Backup size: `36,005` bytes.
+- SHA-256: `ae5369d8afe849a8df0239ac8add3382022903b7bc51e255ebb584c9f2f8af6d`.
+- Schema version: `1`.
+- Source definitions: `44`.
+- Priority Signals: `3`.
+- Collected stories: `0`.
+- Latest-collection story ids: `0`.
+- Selected digest stories: `0`.
+- Saved generated digests: `0`.
+
+The backup contains the existing sources, priority definitions, personal
+organization, and workspace collections. It does not contain model
+configuration, API keys, LinkedIn cookies, or local API session tokens.
+It may contain private workspace information: keep it local and do not commit
+or upload it. The entire `.local/` directory is ignored by Git.
+
+If browser storage does not survive or a different browser/origin is used:
+
+1. Start the local app and open the production URL above.
+2. Click **Import workspace** in the application header.
+3. Select `.local/workspace-before-reboot-2026-10-26.json`.
+
+Import replaces the active workspace; use it for recovery, not as an
+automatic merge over newer work. The backup covers the shared local
+`http://127.0.0.1:4173` origin, not any separate workspace saved on GitHub Pages.
+
+### Repository and publication state
+
+- Working directory: `C:\projects\tech-news-digest\strategic-signal`.
+- Git branch: `main`.
+- Last committed revision before this checkpoint:
+  `c2c7696` - `docs: save consolidated project checkpoint`.
+- Origin: `https://github.com/igordossantos/strategic-signal.git`.
+- Existing published static site:
+  `https://igordossantos.github.io/strategic-signal/`.
+- Package version remains `1.7.0`; this task did not create a release tag.
+- The one-click implementation is saved on disk as uncommitted changes.
+- No implementation commit, push, or GitHub Pages deployment has been performed
+  for this work.
+- At the start of the reboot handoff there were `18` modified tracked files
+  and `10` new implementation/test files. This checkpoint also modifies
+  `docs/CHECKPOINT.md`.
+
+Do not reset or clean the working tree: the pending changes are the implemented
+feature, not disposable experiments. A normal reboot does not remove them.
+No dependency additions were needed; `package-lock.json` was not changed.
+
+### User-approved architecture and boundaries
+
+The requested experience is:
+
+**Gather news -> Select stories -> Generate AI summary.**
+
+The user approved keeping the existing GitHub repository as the code home and
+running the private execution service locally. GitHub Pages alone is a static
+host, not a private collection backend or secure store for model credentials.
+
+The user specifically requested a UI for a model API endpoint and key.
+The implementation uses an OpenAI-compatible Chat Completions connection
+configured in the app, rather than requiring repository secrets for local use.
+
+For LinkedIn, the agreed approach is conservative and permission-aware:
+
+- No profile scraping, browser extension, automated signed-in browsing,
+  account-cookie reuse, or automatic post enumeration.
+- Users may add their own attributed notes or content they have permission
+  to reuse and send to the configured model.
+- Manual notes are labelled commentary and are not treated as independently
+  verified, customer-safe release evidence.
+- LinkedIn sources remain explicit manual coverage gaps in collection results.
+- Future automatic access would require suitable approved API permissions or
+  another explicitly authorized arrangement. No such access is configured.
+- This is a product boundary, not a legal guarantee.
+
+The rationale and official LinkedIn references are documented in `README.md`.
+Do not resume the old browser-helper plan from earlier checkpoints without
+revisiting authorization and the approved scope.
+
+### Implemented behavior
+
+#### Gather
+
+- Enabled sources and **Everything** are selected by default.
+- **Gather news** invokes the private local API directly.
+- Dates are inclusive UTC calendar dates, with invalid dates rejected.
+- Supported RSS/Atom feeds are fetched without browser CORS restrictions.
+- Blog pages are checked for publisher-advertised RSS/Atom feeds.
+- Unsupported sources, LinkedIn sources, and publisher pages without a feed
+  remain explicit manual queues.
+- HTTP failures, feed-retention gaps, and other coverage warnings are visible
+  per source; partial runs are not presented as complete coverage.
+- Results load into the browser workspace without command copying, artifact
+  download, or manual import.
+- Canonical URL, title, content, and external-id fingerprints retain the
+  existing archive/same-run/prior-run duplicate classifications.
+- The latest-collection picker includes previously seen observations instead
+  of losing them behind duplicate detection. Duplicate observations merge
+  against existing workspace/archive stories.
+- Sources that publish headlines without summaries retain an explicit
+  missing-summary notice rather than disappearing.
+
+#### Select
+
+- **Select stories** opens the Digest view on the latest collection.
+- Search and catalog/technology filtering remain available.
+- Story dates, source attribution, and evidence grades are visible.
+- The reading queue supports up to `30` stories; AI summaries support `15`.
+- Excess selections are not silently truncated.
+- The selected ids and latest-collection ids persist in workspace schema `1`,
+  with migration defaults for older exports.
+
+#### Generate
+
+- **Model connection** is available from the header and Digest view.
+- The UI accepts a Chat Completions URL, model/deployment name, authentication
+  mode, and API key.
+- Supported authentication: bearer token, `api-key` header, or no key for a
+  loopback-only local model.
+- URLs ending in `/v1` expand to `/v1/chat/completions`.
+- Deployment endpoints must include their required deployment path and API
+  version query parameter.
+- Remote model endpoints require HTTPS; redirects are not followed.
+- Save, test, and disconnect controls are implemented.
+- API keys stay in the local server and short-lived model-process memory;
+  they are not persisted to disk, browser storage, exports, or GitHub.
+- Restarting the server discards the model connection and requires entering
+  the key again. At this reboot checkpoint, no model connection was configured.
+- Generation sends only the selected stories, their relevance context,
+  the selected audience, and summary instructions to the configured model.
+- JSON-object response mode is required.
+- Source content is explicitly treated as untrusted evidence, not instructions.
+- Shared nested-output validation rejects malformed digests, unselected ids,
+  mismatched selections, and omitted selected stories.
+- Successful digests are saved directly to the private browser library.
+- The document renders citations, themes, must-know items, customer connections,
+  questions, reading order, and caveats, with Markdown download.
+- Model HTTP/authentication/quota failures are surfaced explicitly, not
+  replaced with success-shaped local summaries.
+
+#### Compatibility, privacy, and local operation
+
+- Existing optional GitHub Actions collection and AI workflow paths remain.
+  Their run-status polling is active only while the optional panel is open.
+- Existing workspace import/export, archive, source editing, filters, hashtags,
+  priority lenses, and source-summary preview remain available.
+- The local API binds to `127.0.0.1`, checks origin/host, and requires a
+  per-process session token for mutations.
+- Public-feed fetching has bounded response size, redirect handling, timeouts,
+  and LinkedIn-host exclusion, including redirects to LinkedIn.
+- Browser workspace contents remain origin-specific. GitHub Pages,
+  `localhost`, `127.0.0.1`, and different ports do not share storage.
+- The local duplicate index, when generated, resides in ignored
+  `.local/dedup-index.json`.
+
+### Key implementation files
+
+| File | Role |
+| --- | --- |
+| `scripts/serve.mjs` | Loopback application server, built-site hosting, same-port Vite development/HMR |
+| `scripts/local-api.mjs` | Collection/model endpoints, request validation, process execution, memory-only connection |
+| `scripts/public-feeds.mjs` | Bounded fetching and publisher-advertised feed discovery; LinkedIn exclusion |
+| `scripts/collect.mjs` | UTC-window collection, coverage reporting, fingerprints, manual queues |
+| `scripts/build-digest.mjs` | Configured-model or legacy Azure generation and grounded result validation |
+| `src/lib/localApi.ts` | Typed local API client and exact request/result validation |
+| `src/lib/collectionImport.ts` | Centralization, safe source links, duplicate review reuse |
+| `src/lib/digestImport.ts` | Shared nested digest schema and selected-evidence validation |
+| `src/lib/workspace.ts` | Backward-compatible persistence and import |
+| `src/components/ModelConnectionModal.tsx` | Endpoint, authentication, key, save/test/disconnect UI |
+| `src/components/ManualStoryForm.tsx` | Attributed notes with permission confirmation |
+| `src/components/NewsWorkflowSteps.tsx` | Gather/select/generate progress guide |
+| `src/components/CollectionView.tsx` | Direct gathering, per-source report, notes, optional remote workflows |
+| `src/components/DigestView.tsx` | Latest collection picker, direct AI generation, citations, library/export |
+| `src/App.tsx` | Local-runtime discovery, model dialog, workspace and selection wiring |
+| `src/types.ts` | Persisted latest-collection ids and existing workspace/digest types |
+| `src/index.css` | Responsive workflow/settings UI with existing theme tokens |
+| `tests/local-api.node.mjs` | Local API, credentials, model response, collection, and failure tests |
+| `tests/public-feeds.node.mjs` | Feed discovery, LinkedIn exclusion, unsupported/oversized response tests |
+| `src/lib/localApi.test.ts` | Client-side request/result, key metadata, and exact-selection tests |
+| `src/lib/collectionImport.test.ts` | Duplicate reuse, missing summaries, safe links, digest validation |
+| `src/lib/workspace.test.ts` | Migration, persistence, latest selection, and invalid saved-data tests |
+| `tests/site.node.mjs` | Runtime parse checks and application/repository integration guards |
+| `README.md` | Local workflow, restart/setup, privacy, model and LinkedIn boundaries |
+| `package.json` | Local start/dev and test commands |
+| `.gitignore` | Keeps `.local/` private and untracked |
+
+### Validation already completed on 2026-10-22
+
+These are recorded prior validation results, not claims of a new full run
+during this documentation-only reboot handoff.
+
+- `18` focused Vitest tests passed for local API client, collection/digest
+  import, workspace migration, and persistence.
+- `22` Node tests passed across focused runs of local API, public-feed,
+  archive/collector, and site/runtime suites.
+- `npm run lint` passed without warnings after the final fixes.
+- `npm run build` passed TypeScript compilation and Vite production bundling.
+- `git diff --check` passed after implementation.
+- Both production `npm start` and development `npm run dev -- --port 5189`
+  were smoke-tested. Development HTML, API, and same-port Vite client
+  responded successfully.
+- Browser validation covered gathering, manual-source reporting, repeat-run
+  duplicate reuse, consent-gated notes, selecting one story, configuring and
+  testing a model connection, and automatic cited-summary persistence.
+- Verified that an unselected second story was not sent to the fixture model.
+- Verified that model keys were absent from local/session storage and saved
+  workspace JSON, and that the password field cleared after save.
+- Verified saved digest and story selection after page reload.
+- Verified explicit HTTP `429` handling without adding a false successful
+  digest or discarding the previous valid digest.
+- Verified the `16`-story case disables AI generation instead of truncating.
+- Verified generated Markdown contains the selected source citation and
+  excludes the unselected source.
+- Desktop and mobile collection/digest/model-dialog checks found no
+  horizontal overflow.
+
+Live public-feed proof for `2026-10-01` through `2026-10-22`:
+
+- Fabric Updates and Power BI Updates both completed; zero source failures.
+- `40` observations were returned and all were inside the exact UTC window.
+- First run: `22` new observations and `18` duplicates.
+- Repeat run: `0` new and `40` prior observations retained as duplicates.
+- Fabric's available feed began `2026-10-14`; Power BI's began `2026-10-19`.
+  Retention warnings were shown rather than claiming complete earlier coverage.
+
+AI behavior was validated using a local fixture model, not a real paid model.
+No real provider key was entered and no live paid synthesis was performed.
+Temporary fixture services, scripts, isolated test-browser workspace, and
+generated validation duplicate index were removed after validation.
+
+### Resume priorities
+
+1. Restart with `npm start` and use the same production browser origin.
+2. Confirm sources and Priority Signals are present; recover from the private
+   workspace backup only if necessary.
+3. Configure a real, trusted OpenAI-compatible endpoint and key through
+   **Model connection**, then save and test it. Never put the key in chat,
+   documentation, source code, or workspace JSON.
+4. Gather an appropriately recent UTC date window. Check failures and manual
+   source queues; do not assume complete historical website coverage.
+5. Select a small set of non-sensitive stories and run the first real AI
+   summary. Review factual grounding, citations, and evidence labels.
+6. If preparing a commit/release, run the existing `npm run check` gate,
+   review the feature changes, and commit only intended source/documentation
+   files. Do not include `.local/` or private workspace exports.
+7. Decide separately whether to push/release or introduce hosted private
+   execution. Neither publication nor automatic startup was requested here.
+8. Pursue automated LinkedIn integration only after suitable approved access
+   and a revised scope are established.
+
+---
+
 ## Checkpoint 01 - Foundation
 
 Date: 2026-10-15

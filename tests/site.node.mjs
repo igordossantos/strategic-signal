@@ -1,9 +1,21 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 
 const read = (path) =>
   readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
+
+test("local runtime entrypoints parse as Node.js modules", () => {
+  for (const script of ["serve.mjs", "local-api.mjs", "public-feeds.mjs"]) {
+    const result = spawnSync(process.execPath, [
+      "--check",
+      fileURLToPath(new URL(`../scripts/${script}`, import.meta.url)),
+    ], { encoding: "utf8" });
+    assert.equal(result.status, 0, `${script}: ${result.stderr}`);
+  }
+});
 
 test("the required theme bootstrap runs before application JavaScript", () => {
   const html = read("index.html");
@@ -74,6 +86,12 @@ test("the repository contains no obvious credential literals", () => {
     ".github/workflows/digest.yml",
     "scripts/collect.mjs",
     "scripts/build-digest.mjs",
+    "scripts/local-api.mjs",
+    "scripts/serve.mjs",
+    "scripts/public-feeds.mjs",
+    "src/lib/localApi.ts",
+    "src/components/ModelConnectionModal.tsx",
+    "src/components/ManualStoryForm.tsx",
   ];
   const secretPatterns = [
     /gho_[A-Za-z0-9]{20,}/,

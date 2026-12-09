@@ -28,6 +28,7 @@ import {
   type WorkflowRun,
 } from "../lib/githubRuns";
 import { importDigestDocument } from "../lib/digestImport";
+import { generateSummary, type LocalServiceState } from "../lib/localApi";
 import {
   formatDate,
   normalize,
@@ -43,6 +44,7 @@ import type {
   Signal,
 } from "../types";
 import { Badge, Button, EmptyState } from "./ui";
+import { NewsWorkflowSteps } from "./NewsWorkflowSteps";
 
 interface DigestViewProps {
   signals: Signal[];
@@ -50,6 +52,9 @@ interface DigestViewProps {
   selectionIds: string[];
   discussionIds: string[];
   digests: DigestDocument[];
+  latestCollectionIds: string[];
+  localService: LocalServiceState;
+  onConfigureModel: () => void;
   onSelectionChange: (ids: string[]) => void;
   onImportDigest: (digest: DigestDocument) => void;
   onNotify: (message: string, tone?: "success" | "error") => void;
@@ -100,14 +105,17 @@ export function DigestView({
   selectionIds,
   discussionIds,
   digests,
+  latestCollectionIds,
+  localService,
+  onConfigureModel,
   onSelectionChange,
   onImportDigest,
   onNotify,
 }: DigestViewProps) {
   const [query, setQuery] = useState("");
   const [scope, setScope] = useState<
-    "current" | "collected" | "archive" | "all"
-  >("current");
+    "latest" | "current" | "collected" | "archive" | "all"
+  >(latestCollectionIds.length ? "latest" : signals.some((signal) => signal.tags.includes("collected-run")) ? "collected" : "current");
   const [platform, setPlatform] = useState("");
   const [intent, setIntent] = useState<DigestIntent>("brief");
   const [depth, setDepth] = useState<DigestDepth>("standard");
@@ -116,8 +124,11 @@ export function DigestView({
   const [prepared, setPrepared] = useState<DigestRequest | null>(null);
   const [activeDigestId, setActiveDigestId] = useState(digests[0]?.id ?? "");
   const [remoteRuns, setRemoteRuns] = useState<WorkflowRun[]>([]);
-  const [runsLoading, setRunsLoading] = useState(true);
+  const [runsLoading, setRunsLoading] = useState(false);
   const [runsError, setRunsError] = useState("");
+  const [showRemoteRuns, setShowRemoteRuns] = useState(false);
+  const [generating, setGenerating] = useState(false);
+  const [generationError, setGenerationError] = useState("");
   const digestInput = useRef<HTMLInputElement>(null);
 
   const platforms = useMemo(
@@ -137,6 +148,7 @@ export function DigestView({
     const tokens = normalize(query).split(/\s+/).filter(Boolean);
     return signals
       .filter((signal) => {
+        if (scope === "latest" && !latestCollectionIds.includes(signal.id)) return false;
         const archived = signal.tags.includes("imported archive");
         const collected = signal.tags.includes("collected-run");
         if (scope === "current" && (archived || collected)) return false;
@@ -153,7 +165,7 @@ export function DigestView({
             a.publishedAt ?? a.verifiedAt,
           ) || a.title.localeCompare(b.title),
       );
-  }, [platform, query, scope, signals]);
+  }, [latestCollectionIds, platform, query, scope, signals]);
   const selected = useMemo(
     () =>
       selectionIds
@@ -171,6 +183,7 @@ export function DigestView({
   }, [selected]);
   const activeDigest =
     digests.find((digest) => digest.id === activeDigestId) ?? digests[0];
+  const signalById = useMemo(() => new Map(signals.map((signal) => [signal.id, signal])), [signals]);
 
   const refreshRuns = useCallback(async (showLoading = false) => {
     if (showLoading) setRunsLoading(true);
@@ -190,6 +203,7 @@ export function DigestView({
   }, []);
 
   useEffect(() => {
+    if (!showRemoteRuns) return;
     // External workflow state is synchronized on mount and at a bounded interval.
     // oxlint-disable-next-line react/set-state-in-effect
     void refreshRuns();
@@ -197,9 +211,13 @@ export function DigestView({
       void refreshRuns();
     }, 90_000);
     return () => window.clearInterval(timer);
-  }, [refreshRuns]);
+  }, [refreshRuns, showRemoteRuns]);
 
   function toggleSelection(id: string): void {
+    if (!selectionIds.includes(id) && selectionIds.length >= 30) {
+      onNotify("The reading queue supports 30 items; AI summaries support 15. Remove a story before adding another.", "error");
+      return;
+    }
     onSelectionChange(
       selectionIds.includes(id)
         ? selectionIds.filter((item) => item !== id)
@@ -221,7 +239,11 @@ export function DigestView({
 
   function addDiscussionList(): void {
     const next = [...new Set([...selectionIds, ...discussionIds])];
-    onSelectionChange(next.slice(0, 30));
+    if (next.length > 30) {
+      onNotify("The discussion list would exceed the 30-item reading queue. Remove items before adding it.", "error");
+      return;
+    }
+    onSelectionChange(next);
     onNotify("Discussion-list items added to the digest selection.", "success");
   }
 
@@ -269,6 +291,73 @@ export function DigestView({
     }
     setPrepared(request);
     onNotify("AI digest request prepared.", "success");
+  }
+
+  async function generateAiSummary(): Promise<void> {
+    setGenerationError("");
+    if (!selected.length || selected.length > 15) {
+      const message = "Select 1-15 stories for an AI summary. The source-summary preview supports up to 30.";
+      setGenerationError(message);
+      onNotify(message, "error");
+      return;
+    }
+    if (localService.status !== "ready" || !localService.modelConnection) {
+      setGenerationError("Configure a model connection in the local app before generating a summary.");
+      onConfigureModel();
+      return;
+    }
+    setGenerating(true);
+    try {
+      const digest = await generateSummary(localService, {
+        intent, depth, audience, instructions: instructions.trim(), selection: selected,
+      });
+      onImportDigest(digest);
+      setActiveDigestId(digest.id);
+      onNotify("AI summary generated and saved in your private digest library.");
+      window.setTimeout(() => document.getElementById("digest-library-title")?.scrollIntoView({ block: "start" }), 0);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "AI summary generation failed.";
+      setGenerationError(message);
+      onNotify(message, "error");
+    } finally {
+      setGenerating(false);
+    }
+  }
+
+  function citations(itemIds: string[]) {
+    return (
+      <ul className="digest-citations" aria-label="Source citations">
+        {[...new Set(itemIds)].map((id) => {
+          const signal = signalById.get(id);
+          const link = signal?.links.find((item) => /^https?:\/\//i.test(item.url));
+          return (
+            <li key={id}>
+              {link ? <a href={link.url} target="_blank" rel="noreferrer noopener">{signal?.title}</a> : <span>{signal?.title ?? `Source item unavailable in this workspace: ${id}`}</span>}
+            </li>
+          );
+        })}
+      </ul>
+    );
+  }
+
+  function downloadSummary(digest: DigestDocument): void {
+    const markdown = [
+      `# ${digest.title}`, "", digest.executiveSummary, "",
+      "## Key themes", ...digest.keyThemes.flatMap((theme) => [`### ${theme.title}`, theme.summary, ""]),
+      "## Must know", ...digest.mustKnow.flatMap((item) => [`### ${item.title}`, item.why, `Status: ${item.status}`, ""]),
+      "## Customer connections", ...digest.customerConnections.map((item) => `- ${item.audience}: ${item.reason}`), "",
+      "## Questions", ...digest.questions.map((question) => `- ${question}`), "",
+      "## Reading order", ...digest.readingOrder.map((item) => `- ${signalById.get(item.itemId)?.title ?? item.itemId}: ${item.reason}`), "",
+      "## Caveats", ...digest.caveats.map((caveat) => `- ${caveat}`), "",
+      "## Original sources",
+      ...digest.request.itemIds.map((id) => {
+        const signal = signalById.get(id);
+        const link = signal?.links.find((item) => /^https?:\/\//i.test(item.url));
+        return `- ${signal?.title ?? id}${link ? `: ${link.url}` : " (source not available in this workspace)"}`;
+      }),
+      "", `Generated ${digest.generatedAt} using ${digest.model}.`, "",
+    ].join("\n");
+    downloadText(`${digest.id}.md`, markdown, "text/markdown;charset=utf-8");
   }
 
   function commandFor(request: DigestRequest): string {
@@ -330,11 +419,11 @@ export function DigestView({
       <section className="page-heading digest-heading">
         <div>
           <p className="eyebrow">Digest studio</p>
-          <h1>Select the signal. Build the reading.</h1>
+          <h1>Select your stories. Generate your summary.</h1>
           <p>
-            Centralize collected items, choose what matters now, read an
-            immediate structured digest, and optionally ask a strong Azure
-            OpenAI deployment for a deeper synthesis.
+            Review the news from your latest collection, tick the stories you
+            want, and generate a cited AI summary with your configured model.
+            Nothing is sent to the model until you choose Generate.
           </p>
         </div>
         <Button
@@ -347,6 +436,7 @@ export function DigestView({
           Add discussion list
         </Button>
       </section>
+      <NewsWorkflowSteps step={generating ? 3 : 2} />
 
       <section className="metric-strip" aria-label="Digest summary">
         <div className="metric-card">
@@ -364,12 +454,12 @@ export function DigestView({
           <strong>
             {signals.filter((signal) => signal.tags.includes("collected-run")).length}
           </strong>
-          <small>Imported into this browser</small>
+          <small>Saved in this browser</small>
         </div>
         <div className="metric-card">
           <span>AI digests</span>
           <strong>{digests.length}</strong>
-          <small>Imported into the private library</small>
+          <small>Saved in the private library</small>
         </div>
       </section>
 
@@ -403,6 +493,7 @@ export function DigestView({
                 onChange={(event) =>
                   setScope(
                     event.target.value as
+                      | "latest"
                       | "current"
                       | "collected"
                       | "archive"
@@ -410,6 +501,7 @@ export function DigestView({
                   )
                 }
               >
+                <option value="latest">Latest collection ({latestCollectionIds.length})</option>
                 <option value="current">Current briefing</option>
                 <option value="collected">Collected runs</option>
                 <option value="archive">Imported archive</option>
@@ -448,6 +540,7 @@ export function DigestView({
                   </span>
                   <strong>{signal.title}</strong>
                   <small>{signal.summary}</small>
+                  <small>{signal.publishedAt ? formatDate(signal.publishedAt) : "Publication date unavailable"} · {signal.product} · {signal.evidence}</small>
                 </span>
                 <Badge tone={signal.evidence === "confirmed" ? "official" : "neutral"}>
                   {signal.status}
@@ -455,6 +548,7 @@ export function DigestView({
               </label>
             ))}
           </div>
+          {!shown.length ? <EmptyState icon={<Search size={22} />} title="No matching stories" description="Gather news in Collect, add permitted notes, or change the catalog and filters." action={<a className="button button-secondary button-normal" href="#collect">Gather news</a>} /> : null}
         </section>
 
         <aside className="digest-selection">
@@ -499,6 +593,8 @@ export function DigestView({
         </aside>
       </div>
 
+      <details className="optional-workflows source-summary-preview">
+        <summary>Preview selected source summaries without using AI</summary>
       <section className="local-digest" aria-labelledby="local-digest-title">
         <div className="section-heading">
           <p className="eyebrow">Read now</p>
@@ -543,6 +639,7 @@ export function DigestView({
                     <p>{signal.summary}</p>
                     <strong>Suggested next step</strong>
                     <p>{signal.nextStep}</p>
+                    {citations([signal.id])}
                   </article>
                 ))}
               </section>
@@ -556,6 +653,7 @@ export function DigestView({
           />
         )}
       </section>
+      </details>
 
       <section className="ai-digest-panel" aria-labelledby="ai-digest-title">
         <div className="ai-digest-heading">
@@ -563,22 +661,20 @@ export function DigestView({
             <Brain size={22} />
           </div>
           <div>
-            <p className="eyebrow">Optional strong-LLM synthesis</p>
-            <h2 id="ai-digest-title">Azure OpenAI digest</h2>
+            <p className="eyebrow">Step 3: synthesize your selection</p>
+            <h2 id="ai-digest-title">Generate an AI summary</h2>
             <p>
-              Runs privately in GitHub Actions with repository secrets. No API
-              key or model credential is placed in the public application.
+              Only your selected stories, their relevance context, and these
+              instructions are sent to your configured model. Results are saved
+              automatically; no command copying or artifact import is needed.
             </p>
           </div>
         </div>
         <div className="ai-config-note">
-          <strong>Required repository secrets</strong>
-          <code>AZURE_OPENAI_ENDPOINT</code>
-          <code>AZURE_OPENAI_API_KEY</code>
-          <code>AZURE_OPENAI_DEPLOYMENT</code>
-          <span>
-            Optional variable: <code>AZURE_OPENAI_API_VERSION</code>
-          </span>
+          <strong>{localService.status === "ready" && localService.modelConnection ? `Model: ${localService.modelConnection.model}` : "Connect your model first"}</strong>
+          <span>API keys stay in local server memory, not browser storage or GitHub. Model usage may incur charges.</span>
+          {localService.status === "unavailable" ? <span>{localService.reason}</span> : null}
+          <Button type="button" variant="secondary" size="small" onClick={onConfigureModel}>Model connection</Button>
         </div>
         <div className="ai-digest-settings">
           <label className="select-field">
@@ -626,6 +722,7 @@ export function DigestView({
             <span>Additional instructions</span>
             <textarea
               rows={3}
+              maxLength={4000}
               value={instructions}
               onChange={(event) => setInstructions(event.target.value)}
               placeholder="Emphasize operational implications and questions I should be ready to answer."
@@ -633,9 +730,20 @@ export function DigestView({
           </label>
         </div>
         <div className="ai-digest-actions">
-          <Button type="button" variant="primary" onClick={prepareAiDigest}>
-            <Sparkles size={17} aria-hidden="true" />
-            Prepare AI digest
+          <Button type="button" variant="primary" disabled={generating || !selected.length || selected.length > 15} onClick={() => void generateAiSummary()}>
+            {generating ? <RefreshCw size={17} className="status-refreshing" aria-hidden="true" /> : <Sparkles size={17} aria-hidden="true" />}
+            {generating ? "Generating summary..." : "Generate AI summary"}
+          </Button>
+          <span>{selected.length} of 15 AI stories selected</span>
+        </div>
+        {selected.length > 15 ? <p className="form-error">Remove {selected.length - 15} {selected.length === 16 ? "story" : "stories"} to generate an AI summary. Nothing will be silently truncated.</p> : null}
+        {generationError ? <p className="form-error" role="alert">{generationError}</p> : null}
+        <details className="optional-workflows" onToggle={(event) => setShowRemoteRuns(event.currentTarget.open)}>
+          <summary>Optional GitHub AI workflow and manual digest import</summary>
+          <p>Remote workflows use repository secrets: <code>AZURE_OPENAI_ENDPOINT</code>, <code>AZURE_OPENAI_API_KEY</code>, and <code>AZURE_OPENAI_DEPLOYMENT</code>.</p>
+          <div className="ai-digest-actions">
+          <Button type="button" variant="secondary" onClick={prepareAiDigest}>
+            <Sparkles size={17} aria-hidden="true" />Prepare GitHub AI digest
           </Button>
           <input
             ref={digestInput}
@@ -697,6 +805,7 @@ export function DigestView({
             ))}
           </div>
         ) : null}
+        </details>
       </section>
 
       {prepared ? (
@@ -771,6 +880,7 @@ export function DigestView({
                     Generated {formatDate(activeDigest.generatedAt.slice(0, 10))}
                   </p>
                 </div>
+                <Button type="button" variant="secondary" onClick={() => downloadSummary(activeDigest)}><Download size={16} aria-hidden="true" />Download summary</Button>
               </div>
               <section>
                 <h3>Executive summary</h3>
@@ -782,6 +892,7 @@ export function DigestView({
                   <div key={theme.title}>
                     <h4>{theme.title}</h4>
                     <p>{theme.summary}</p>
+                    {citations(theme.itemIds)}
                   </div>
                 ))}
               </section>
@@ -792,6 +903,7 @@ export function DigestView({
                     <h4>{item.title}</h4>
                     <p>{item.why}</p>
                     <Badge tone="neutral">{item.status}</Badge>
+                    {citations(item.itemIds)}
                   </div>
                 ))}
               </section>
@@ -802,6 +914,7 @@ export function DigestView({
                     <div key={`${item.audience}-${item.reason}`}>
                       <h4>{item.audience}</h4>
                       <p>{item.reason}</p>
+                      {citations(item.itemIds)}
                     </div>
                   ))}
                 </section>
@@ -813,6 +926,16 @@ export function DigestView({
                     <li key={question}>{question}</li>
                   ))}
                 </ul>
+              </section>
+              <section>
+                <h3>Reading order</h3>
+                {activeDigest.readingOrder.map((item) => (
+                  <div key={item.itemId}><p>{item.reason}</p>{citations([item.itemId])}</div>
+                ))}
+              </section>
+              <section>
+                <h3>Original sources</h3>
+                {citations(activeDigest.request.itemIds)}
               </section>
               {activeDigest.caveats.length ? (
                 <section>
